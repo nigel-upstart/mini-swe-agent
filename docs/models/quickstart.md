@@ -253,6 +253,52 @@ Here are more examples of how to configure specific models:
             temperature: 0.0
     ```
 
+## Codex and Claude Console sign-in
+
+OpenAI and Anthropic API keys still work with `openai/<model-id>` and `anthropic/<model-id>`, respectively.
+For account sign-in instead, install the relevant extra:
+
+=== "OpenAI Codex"
+
+    ```bash
+    pip install -U 'mini-swe-agent[codex]'
+    mini-extra login codex
+    mini -m chatgpt/gpt-6.1-sol
+    ```
+
+    Enable **device code login** in your ChatGPT security settings. Managed workspaces may require administrator
+    approval. LiteLLM saves and refreshes the credential in its own local store; this is separate from FreeHand
+    and the Codex CLI. The `chatgpt/` prefix automatically selects the Responses API. Use a model your workspace
+    offers. Codex subscription calls count toward call and step limits, but not the API dollar limit.
+
+=== "Claude Console workspace"
+
+    Install [Anthropic's `ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart), then run:
+
+    ```bash
+    pip install -U 'mini-swe-agent[anthropic-console]'
+    mini-extra login anthropic-enterprise
+    mini -m anthropic/<model-id> --model-class anthropic_console
+    ```
+
+    Choose your organization and workspace. Pass `--no-browser` to the login command on a headless machine.
+    The SDK reads and refreshes the `mini-swe-agent` profile without copying credentials. To use a profile
+    you already created in `ant`, set `model.anthropic_profile` (for example, add
+    `-c mini.yaml -c model.anthropic_profile=freehand`). This uses Claude Platform API billing, not
+    Claude.ai or Claude Code subscription seats.
+
+## Web search
+
+For a tool-calling model using `litellm`, `litellm_response`, or `anthropic_console`, set
+`BRAVE_SEARCH_API_KEY` in your environment and run `mini --web-search`. In YAML, the equivalent is
+`model.web_search: true`. Search is off by default.
+
+A search sends the model's query to Brave from the host process and returns up to five titles, URLs, and
+snippets. It does not open the result pages. Interactive confirmation mode asks before sending search
+queries just as it does for shell commands. Queries and results are part of the model conversation and
+may be saved in trajectories; enable the tool only where sharing those queries is appropriate. Brave
+usage is separate from model cost tracking.
+
 ## Model classes
 
 We support the various models through different backends.
@@ -295,6 +341,9 @@ For example:
 * **`litellm`** ([`LitellmModel`](../reference/models/litellm.md)) - **Default and recommended**. Supports most models through [litellm](https://github.com/BerriAI/litellm). Works with OpenAI, Anthropic, Google, and many other providers. Anthropic models automatically get cache control settings when the model name contains "anthropic", "claude", "sonnet", or "opus".
 
 * **`litellm_response`** ([`LitellmResponseModel`](../reference/models/litellm_response_toolcall.md)) - Specialized version of `LitellmModel` that uses OpenAI's Responses API with native tool calling. Useful for models like GPT-5 and required for models like GPT-5-codex. Maintains conversation state across turns.
+
+* **`anthropic_console`** — Uses a named Claude Console workspace profile through the Anthropic SDK. Install the
+  `anthropic-console` extra and sign in with `mini-extra login anthropic-enterprise` first.
 
 * **`openrouter`** ([`OpenRouterModel`](../reference/models/openrouter.md)) - Direct integration with [OpenRouter](https://openrouter.ai/) API for accessing various models through a single endpoint.
 

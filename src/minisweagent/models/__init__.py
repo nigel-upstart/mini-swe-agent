@@ -51,6 +51,8 @@ def get_model(input_model_name: str | None = None, config: dict | None = None) -
     config["model_name"] = resolved_model_name
 
     model_class = get_model_class(resolved_model_name, config.pop("model_class", ""))
+    if config.get("web_search") and not getattr(model_class, "supports_web_search", False):
+        raise ValueError(f"{model_class.__name__} does not support web search.")
 
     if (
         any(s in resolved_model_name.lower() for s in ["anthropic", "sonnet", "opus", "claude"])
@@ -79,6 +81,7 @@ _MODEL_CLASS_MAPPING = {
     "litellm": "minisweagent.models.litellm_model.LitellmModel",
     "litellm_textbased": "minisweagent.models.litellm_textbased_model.LitellmTextbasedModel",
     "litellm_response": "minisweagent.models.litellm_response_model.LitellmResponseModel",
+    "anthropic_console": "minisweagent.models.anthropic_console_model.AnthropicConsoleModel",
     "openrouter": "minisweagent.models.openrouter_model.OpenRouterModel",
     "openrouter_textbased": "minisweagent.models.openrouter_textbased_model.OpenRouterTextbasedModel",
     "openrouter_response": "minisweagent.models.openrouter_response_model.OpenRouterResponseModel",
@@ -97,6 +100,9 @@ def get_model_class(model_name: str, model_class: str = "") -> type:
     it takes precedence over the `model_name`.
     Otherwise, the model_name is used to select the best model class.
     """
+    if not model_class and model_name.startswith("chatgpt/"):
+        model_class = "litellm_response"
+
     if model_class:
         full_path = _MODEL_CLASS_MAPPING.get(model_class, model_class)
         try:

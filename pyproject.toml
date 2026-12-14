@@ -53,6 +53,8 @@ full = [
     "swe-rex>=1.4.0",
     "mini-swe-agent[modal]",
     "mini-swe-agent[contree]",
+    "mini-swe-agent[codex]",
+    "mini-swe-agent[anthropic-console]",
 ]
 
 modal = [
@@ -79,6 +81,15 @@ dev = [
 
 contree = [
     "contree-sdk>=0.2.0",
+]
+
+codex = [
+    "litellm[mcp]>=1.109.0",
+]
+
+anthropic-console = [
+    "anthropic>=1.13,<2",
+    "litellm>=1.113.3",
 ]
 
 [project.urls]

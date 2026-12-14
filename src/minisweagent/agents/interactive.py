@@ -124,12 +124,15 @@ class InteractiveAgent(DefaultAgent):
     def execute_actions(self, message: dict) -> list[dict]:
         # Override to handle user confirmation and confirm_exit, with try/finally to preserve partial outputs
         actions = message.get("extra", {}).get("actions", [])
-        commands = [action["command"] for action in actions]
+        commands = [
+            f"web_search: {action['query']}" if action.get("tool") == "web_search" else action["command"]
+            for action in actions
+        ]
         outputs = []
         try:
             self._ask_confirmation_or_interrupt(commands)
             for action in actions:
-                outputs.append(self.env.execute(action))
+                outputs.append(self.execute_action(action))
         except Submitted as e:
             self._check_for_new_task_or_submit(e)
         finally:

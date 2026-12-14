@@ -1,11 +1,11 @@
 """Parse actions & format observations for OpenAI Responses API toolcalls"""
 
-import json
 import time
 
 from jinja2 import StrictUndefined, Template
 
 from minisweagent.exceptions import FormatError
+from minisweagent.models.utils.actions_toolcall import parse_tool_arguments
 
 # OpenRouter/OpenAI Responses API uses a flat structure (no nested "function" key)
 BASH_TOOL_RESPONSE_API = {
@@ -56,7 +56,7 @@ def finish_reason_from_responses_api(response) -> str | None:
 
 
 def parse_toolcall_actions_response(
-    output: list, *, format_error_template: str, template_kwargs: dict | None = None
+    output: list, *, format_error_template: str, template_kwargs: dict | None = None, web_search: bool = False
 ) -> list[dict]:
     """Parse tool calls from a Responses API response output.
 
@@ -85,22 +85,16 @@ def parse_toolcall_actions_response(
         raise FormatError(_format_error_message(error_text))
     actions = []
     for tool_call in tool_calls:
-        error_msg = ""
-        args = {}
         try:
-            args = json.loads(tool_call.get("arguments", "{}"))
-        except Exception as e:
-            error_msg = f"Error parsing tool call arguments: {e}."
-        if tool_call.get("name") != "bash":
-            error_msg += f"Unknown tool '{tool_call.get('name')}'."
-        if not isinstance(args, dict) or "command" not in args:
-            error_msg += "Missing 'command' argument in bash tool call."
-        if error_msg:
-            error_text = Template(format_error_template, undefined=StrictUndefined).render(
-                error=error_msg.strip(), actions=[], has_tool_calls=True, **template_kwargs
+            action = parse_tool_arguments(
+                tool_call.get("name"), tool_call.get("arguments", "{}"), web_search=web_search
             )
-            raise FormatError(_format_error_message(error_text))
-        actions.append({"command": args["command"], "tool_call_id": tool_call.get("call_id") or tool_call.get("id")})
+        except ValueError as e:
+            error_text = Template(format_error_template, undefined=StrictUndefined).render(
+                error=str(e), actions=[], has_tool_calls=True, **template_kwargs
+            )
+            raise FormatError(_format_error_message(error_text)) from e
+        actions.append({**action, "tool_call_id": tool_call.get("call_id") or tool_call.get("id")})
     return actions
 
 

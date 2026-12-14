@@ -413,6 +413,7 @@ def test_mini_e_help():
     ("subcommand", "aliases"),
     [
         ("config", ["config"]),
+        ("login", ["login"]),
         ("inspect", ["inspect", "i", "inspector"]),
         ("swebench", ["swebench"]),
         ("swebench-single", ["swebench-single"]),

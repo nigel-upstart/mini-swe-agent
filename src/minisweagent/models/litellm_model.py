@@ -20,6 +20,7 @@ from minisweagent.models.utils.anthropic_utils import _reorder_anthropic_thinkin
 from minisweagent.models.utils.cache_control import set_cache_control
 from minisweagent.models.utils.openai_multimodal import expand_multimodal_content
 from minisweagent.models.utils.retry import retry
+from minisweagent.utils.web_search import WEB_SEARCH_FUNCTION
 
 logger = logging.getLogger("litellm_model")
 
@@ -42,11 +43,14 @@ class LitellmModelConfig(BaseModel):
         "<returncode>{{output.returncode}}</returncode>\n<output>\n{{output.output}}</output>"
     )
     """Template used to render the observation after executing an action."""
+    web_search: bool = False
+    """Expose Brave web search. Requires BRAVE_SEARCH_API_KEY in the agent process."""
     multimodal_regex: str = ""
     """Regex to extract multimodal content. Empty string disables multimodal processing."""
 
 
 class LitellmModel:
+    supports_web_search = True
     abort_exceptions: list[type[Exception]] = [
         litellm.exceptions.UnsupportedParamsError,
         litellm.exceptions.NotFoundError,
@@ -58,15 +62,20 @@ class LitellmModel:
 
     def __init__(self, *, config_class: Callable = LitellmModelConfig, **kwargs):
         self.config = config_class(**kwargs)
+        if self.config.web_search and not self.supports_web_search:
+            raise ValueError(f"{type(self).__name__} does not support web search.")
         if self.config.litellm_model_registry and Path(self.config.litellm_model_registry).is_file():
             litellm.utils.register_model(json.loads(Path(self.config.litellm_model_registry).read_text()))
+
+    def _tools(self) -> list[dict]:
+        return [BASH_TOOL] + ([{"type": "function", "function": WEB_SEARCH_FUNCTION}] if self.config.web_search else [])
 
     def _query(self, messages: list[dict[str, str]], **kwargs):
         try:
             return litellm.completion(
                 model=self.config.model_name,
                 messages=messages,
-                tools=[BASH_TOOL],
+                tools=self._tools(),
                 **(self.config.model_kwargs | kwargs),
             )
         except litellm.exceptions.AuthenticationError as e:
@@ -106,6 +115,8 @@ class LitellmModel:
         return message
 
     def _calculate_cost(self, response) -> dict[str, float]:
+        if self.config.model_name.startswith("chatgpt/"):
+            return {"cost": 0.0}  # Codex uses subscription usage, not API token pricing.
         try:
             cost = litellm.cost_calculator.completion_cost(response, model=self.config.model_name)
             if cost <= 0.0:
@@ -132,6 +143,7 @@ class LitellmModel:
             tool_calls,
             format_error_template=self.config.format_error_template,
             template_kwargs={"finish_reason": response.choices[0].finish_reason},
+            web_search=self.config.web_search,
         )
 
     def format_message(self, **kwargs) -> dict:

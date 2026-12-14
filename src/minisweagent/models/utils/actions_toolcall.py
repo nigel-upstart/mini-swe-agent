@@ -7,6 +7,7 @@ from jinja2 import StrictUndefined, Template
 
 from minisweagent.exceptions import FormatError
 from minisweagent.models.utils.openai_multimodal import expand_multimodal_content
+from minisweagent.utils.web_search import MAX_QUERY_LENGTH
 
 BASH_TOOL = {
     "type": "function",
@@ -27,8 +28,25 @@ BASH_TOOL = {
 }
 
 
+def parse_tool_arguments(name: str | None, arguments: str, *, web_search: bool = False) -> dict:
+    if name != "bash" and not (web_search and name == "web_search"):
+        raise ValueError(f"Unknown tool '{name}'.")
+    try:
+        args = json.loads(arguments)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"Error parsing tool call arguments: {e}.") from e
+    if name == "bash":
+        if not isinstance(args, dict) or not isinstance(args.get("command"), str):
+            raise ValueError("Missing 'command' argument in bash tool call (must be a string).")
+        return {"command": args["command"]}
+    query = args.get("query") if isinstance(args, dict) else None
+    if not isinstance(query, str) or not 1 <= len(query.strip()) <= MAX_QUERY_LENGTH:
+        raise ValueError(f"Web search 'query' must be a non-empty string of up to {MAX_QUERY_LENGTH} characters.")
+    return {"tool": "web_search", "query": query.strip()}
+
+
 def parse_toolcall_actions(
-    tool_calls: list, *, format_error_template: str, template_kwargs: dict | None = None
+    tool_calls: list, *, format_error_template: str, template_kwargs: dict | None = None, web_search: bool = False
 ) -> list[dict]:
     """Parse tool calls from the response. Raises FormatError if unknown tool or invalid args.
 
@@ -52,27 +70,19 @@ def parse_toolcall_actions(
         )
     actions = []
     for tool_call in tool_calls:
-        error_msg = ""
-        args = {}
         try:
-            args = json.loads(tool_call.function.arguments)
-        except Exception as e:
-            error_msg = f"Error parsing tool call arguments: {e}."
-        if tool_call.function.name != "bash":
-            error_msg += f"Unknown tool '{tool_call.function.name}'."
-        if not isinstance(args, dict) or "command" not in args:
-            error_msg += "Missing 'command' argument in bash tool call."
-        if error_msg:
+            action = parse_tool_arguments(tool_call.function.name, tool_call.function.arguments, web_search=web_search)
+        except ValueError as e:
             raise FormatError(
                 {
                     "role": "user",
                     "content": Template(format_error_template, undefined=StrictUndefined).render(
-                        actions=[], error=error_msg.strip(), has_tool_calls=True, **template_kwargs
+                        actions=[], error=str(e), has_tool_calls=True, **template_kwargs
                     ),
                     "extra": {"interrupt_type": "FormatError"},
                 }
-            )
-        actions.append({"command": args["command"], "tool_call_id": tool_call.id})
+            ) from e
+        actions.append({**action, "tool_call_id": tool_call.id})
     return actions
 
 

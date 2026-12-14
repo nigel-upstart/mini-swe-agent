@@ -14,6 +14,7 @@ from minisweagent.models.utils.actions_toolcall_response import (
     parse_toolcall_actions_response,
 )
 from minisweagent.models.utils.retry import retry
+from minisweagent.utils.web_search import WEB_SEARCH_FUNCTION
 
 logger = logging.getLogger("litellm_response_model")
 
@@ -37,12 +38,17 @@ class LitellmResponseModel(LitellmModel):
                 result.append({k: v for k, v in msg.items() if k != "extra"})
         return result
 
+    def _tools(self) -> list[dict]:
+        return [BASH_TOOL_RESPONSE_API] + (
+            [{"type": "function", **WEB_SEARCH_FUNCTION}] if self.config.web_search else []
+        )
+
     def _query(self, messages: list[dict[str, str]], **kwargs):
         try:
             return litellm.responses(
                 model=self.config.model_name,
                 input=messages,
-                tools=[BASH_TOOL_RESPONSE_API],
+                tools=self._tools(),
                 **(self.config.model_kwargs | kwargs),
             )
         except litellm.exceptions.AuthenticationError as e:
@@ -79,9 +85,10 @@ class LitellmResponseModel(LitellmModel):
 
     def _parse_actions(self, response) -> list[dict]:
         return parse_toolcall_actions_response(
-            getattr(response, "output", []),
+            response.get("output", []) if isinstance(response, dict) else response.output,
             format_error_template=self.config.format_error_template,
             template_kwargs={"finish_reason": finish_reason_from_responses_api(response)},
+            web_search=self.config.web_search,
         )
 
     def format_observation_messages(

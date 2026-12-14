@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from minisweagent import Environment, Model, __version__
 from minisweagent.exceptions import FormatError, InterruptAgentFlow, LimitsExceeded, TimeExceeded
 from minisweagent.utils.serialize import recursive_merge
+from minisweagent.utils.web_search import web_search
 
 
 class AgentConfig(BaseModel):
@@ -151,9 +152,14 @@ class DefaultAgent:
         self.add_messages(message)
         return message
 
+    def execute_action(self, action: dict) -> dict:
+        if action.get("tool") == "web_search":
+            return web_search(action["query"])
+        return self.env.execute(action)
+
     def execute_actions(self, message: dict) -> list[dict]:
         """Execute actions in message, add observation messages, return them."""
-        outputs = [self.env.execute(action) for action in message.get("extra", {}).get("actions", [])]
+        outputs = [self.execute_action(action) for action in message.get("extra", {}).get("actions", [])]
         return self.add_messages(*self.model.format_observation_messages(message, outputs, self.get_template_vars()))
 
     def serialize(self, *extra_dicts) -> dict:
