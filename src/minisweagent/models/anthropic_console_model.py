@@ -32,7 +32,13 @@ class AnthropicConsoleModel(LitellmModel):
                 max_retries=1,
             )
         except anthropic.CredentialsError as e:
-            raise ValueError(f"{e}\nSign in with `mini-extra login anthropic-enterprise`.") from e
+            profile = self.config.anthropic_profile
+            command = (
+                "mini-extra login anthropic-enterprise"
+                if profile == DEFAULT_CONSOLE_PROFILE
+                else f"ant auth login --profile {profile}"
+            )
+            raise ValueError(f"{e}\nSign in with `{command}`.") from e
         self.abort_exceptions = [
             *self.abort_exceptions,
             anthropic.AuthenticationError,

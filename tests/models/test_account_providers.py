@@ -196,12 +196,13 @@ def test_claude_console_uses_a_profile_and_pins_the_api_host(tmp_path):
 from minisweagent.models import get_model
 
 config = {"model_name": "anthropic/claude-sonnet-4-5-20250929", "model_class": "anthropic_console"}
-try:
-    get_model(config=config | {"anthropic_profile": "missing"})
-except ValueError as exc:
-    assert "mini-extra login anthropic-enterprise" in str(exc)
-else:
-    raise AssertionError("missing profile was accepted")
+for profile, command in [("missing", "ant auth login --profile missing"), (None, "mini-extra login anthropic-enterprise")]:
+    try:
+        get_model(config=config | ({"anthropic_profile": profile} if profile else {}))
+    except ValueError as exc:
+        assert command in str(exc)
+    else:
+        raise AssertionError("missing profile was accepted")
 
 model = get_model(config=config | {"anthropic_profile": "example", "web_search": True})
 assert model._client.base_url.host == "api.anthropic.com"
