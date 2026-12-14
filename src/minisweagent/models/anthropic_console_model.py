@@ -56,7 +56,8 @@ class AnthropicConsoleModel(LitellmModel):
         params = get_optional_params(
             model=model, custom_llm_provider="anthropic", tools=self._tools(), drop_params=drop_params, **options
         )
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = dict(params.pop("extra_headers", None) or {})
+        json_mode = params.pop("json_mode", None)
         transform = AnthropicConfig()
         body = transform.transform_request(
             model, messages, params, {"api_base": CONSOLE_BASE_URL, "drop_params": drop_params}, headers
@@ -68,4 +69,4 @@ class AnthropicConsoleModel(LitellmModel):
             body=body,
             options={"timeout": timeout, "headers": headers},
         ).http_response
-        return transform.transform_parsed_response(reply.json(), reply, ModelResponse())
+        return transform.transform_parsed_response(reply.json(), reply, ModelResponse(), json_mode=json_mode)

@@ -118,6 +118,67 @@ def test_codex_login_confirms_the_saved_credential(tmp_path):
     assert "Signed in. Use mini -m chatgpt/<model-id>." in result.stdout
 
 
+def test_claude_console_sends_headers_and_parses_json_mode(tmp_path):
+    pytest.importorskip("anthropic")
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "mini-swe-agent.json").write_text('{"authentication": {"type": "user_oauth"}}')
+    requests = []
+
+    class MessagesServer(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((dict(self.headers), body))
+            reply = {
+                "id": "msg_test",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5-20250929",
+                "content": [{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "pwd"}}],
+                "stop_reason": "tool_use",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 20, "output_tokens": 15},
+            }
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(reply).encode())
+
+    program = """
+import sys
+import anthropic
+from minisweagent.models import get_model
+
+model = get_model(config={
+    "model_name": "anthropic/claude-sonnet-4-5-20250929",
+    "model_class": "anthropic_console",
+    "model_kwargs": {"extra_headers": {"X-Request-Tag": "review"}, "drop_params": True},
+})
+model._client = anthropic.Anthropic(base_url=sys.argv[1], api_key="offline-placeholder", max_retries=0)
+reply = model.query([model.format_message(role="user", content="Run pwd")])
+assert reply["extra"]["actions"] == [{"command": "pwd", "tool_call_id": "toolu_1"}]
+"""
+    with HTTPServer(("127.0.0.1", 0), MessagesServer) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", program, f"http://127.0.0.1:{server.server_port}"],
+                env=os.environ | {"ANTHROPIC_CONFIG_DIR": str(tmp_path), "MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT": "1"},
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        finally:
+            server.shutdown()
+            worker.join()
+    assert result.returncode == 0, result.stderr
+    headers, body = requests[-1]
+    assert headers["X-Request-Tag"] == "review"
+    assert "extra_headers" not in body and "json_mode" not in body
+    assert [tool["name"] for tool in body["tools"]] == ["bash"]
+
+
 def test_claude_console_uses_a_profile_and_pins_the_api_host(tmp_path):
     pytest.importorskip("anthropic")
     configs = tmp_path / "configs"
