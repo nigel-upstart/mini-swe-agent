@@ -2,6 +2,8 @@ import copy
 import json
 import sys
 
+import pytest
+
 from minisweagent.agents.default import DefaultAgent
 from minisweagent.environments.local import LocalEnvironment
 from minisweagent.models.test_models import DeterministicToolcallModel, make_toolcall_output
@@ -111,12 +113,14 @@ def test_rejected_edit_restores_the_unedited_context(toolcall_config, tmp_path):
     assert "tool result without a matching tool call" in notes(restored)[-2]
 
 
-def test_unreadable_edit_is_reported_once_and_ignored(toolcall_config, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("content", [b"not json", b"\x80\x81 not utf-8", b'{"messages": []}'])
+def test_unreadable_edit_is_reported_once_and_ignored(toolcall_config, tmp_path, content):  # noqa: F811
     path = tmp_path / "context.json"
+    write = f"import pathlib; pathlib.Path({str(path)!r}).write_bytes({content!r})"
     model = Recording(
         DeterministicToolcallModel(
             outputs=[
-                tool_turn(f"echo 'not json' > {path}", "call_1"),
+                tool_turn(f"{sys.executable} -c {json.dumps(write)}", "call_1"),
                 tool_turn("echo next", "call_2"),
                 tool_turn(SUBMIT, "call_3"),
             ]

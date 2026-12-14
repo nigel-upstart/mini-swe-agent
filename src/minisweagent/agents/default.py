@@ -46,7 +46,7 @@ class DefaultAgent:
         """The context sent to the model. With a transcript_path, the model can edit it."""
         self.history: list[dict] = []
         """Every message ever added, which is what the trajectory saves."""
-        self._context_text: str | None = None
+        self._context_raw: bytes | None = None
         self._saved_len = 0
         self._unedited_messages: list[dict] | None = None
         self.model = model
@@ -100,7 +100,7 @@ class DefaultAgent:
         self.extra_template_vars |= {"task": task, **kwargs}
         self.messages = []
         self.history = []
-        self._context_text = None
+        self._context_raw = None
         self._unedited_messages = None
         self.add_messages(
             self.model.format_message(role="system", content=self._render_template(self.config.system_template)),
@@ -188,10 +188,10 @@ class DefaultAgent:
                 return usage.get("prompt_tokens") or usage.get("input_tokens")
         return None
 
-    def _load_edited_context(self, raw: str) -> None:
-        self._context_text = raw  # report a broken edit once, not on every step
+    def _load_edited_context(self, raw: bytes) -> None:
+        self._context_raw = raw  # report a broken edit once, not on every step
         try:
-            edited = json.loads(raw)["messages"]
+            edited = json.loads(raw)["messages"]  # bytes that are not UTF-8 raise UnicodeDecodeError, a ValueError
             if not edited or not isinstance(edited, list) or not all(isinstance(m, dict) for m in edited):
                 raise ValueError('expected {"messages": [{...}, ...]} with at least one message')
         except (ValueError, KeyError, TypeError) as e:
@@ -209,7 +209,7 @@ class DefaultAgent:
         Messages added since the file was last written (this step's) are kept after the edited ones."""
         if not (path := self.config.transcript_path) or self.messages[-1].get("role") == "exit":
             return
-        if self._context_text is not None and path.is_file() and (raw := path.read_text()) != self._context_text:
+        if self._context_raw is not None and path.is_file() and (raw := path.read_bytes()) != self._context_raw:
             self._load_edited_context(raw)
         if self.n_calls:
             tokens = self._context_tokens()
@@ -220,10 +220,10 @@ class DefaultAgent:
                 )
             )
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._context_text = json.dumps(
+        self._context_raw = json.dumps(
             {"messages": [{k: v for k, v in m.items() if k != "extra"} for m in self.messages]}, indent=2
-        )
-        path.write_text(self._context_text)
+        ).encode()
+        path.write_bytes(self._context_raw)
         self._saved_len = len(self.messages)
 
     def execute_action(self, action: dict) -> dict:
