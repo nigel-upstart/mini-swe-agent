@@ -102,6 +102,22 @@ assert model.query(messages)["extra"]["actions"] == reply["extra"]["actions"]
     assert "/project" in body["input"][-1]["output"]
 
 
+def test_codex_login_confirms_the_saved_credential(tmp_path):
+    pytest.importorskip("litellm.llms.chatgpt.authenticator")
+    (tmp_path / "auth.json").write_text(
+        json.dumps({"access_token": "offline-placeholder", "expires_at": time.time() + 3600})
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "minisweagent.run.utilities.mini_extra", "login", "codex"],
+        env=os.environ | {"CHATGPT_TOKEN_DIR": str(tmp_path), "CHATGPT_AUTH_FILE": "auth.json"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Signed in. Use mini -m chatgpt/<model-id>." in result.stdout
+
+
 def test_claude_console_uses_a_profile_and_pins_the_api_host(tmp_path):
     pytest.importorskip("anthropic")
     configs = tmp_path / "configs"
