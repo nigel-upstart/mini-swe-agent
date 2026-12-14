@@ -4,6 +4,7 @@
 # Read this first: https://mini-swe-agent.com/latest/usage/mini/  (usage)
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,7 @@ def main(
     task: str | None = typer.Option(None, "-t", "--task", help="Task/problem statement", show_default=False),
     yolo: bool = typer.Option(False, "-y", "--yolo", help="Run without confirmation"),
     web_search: bool = typer.Option(False, "--web-search", help="Enable Brave web search in LiteLLM tool-calling models"),
+    editable_context: bool = typer.Option(False, "--editable-context", help="Let the model prune its own context by editing a file"),
     cost_limit: float | None = typer.Option(None, "-l", "--cost-limit", help="Cost limit. Set to 0 to disable."),
     config_spec: list[str] = typer.Option([str(DEFAULT_CONFIG_FILE)], "-c", "--config", help=_CONFIG_SPEC_HELP_TEXT),
     output: Path | None = typer.Option(DEFAULT_OUTPUT_FILE, "-o", "--output", help="Output trajectory file"),
@@ -81,11 +83,12 @@ def main(
             "cost_limit": cost_limit if cost_limit is not None else UNSET,
             "confirm_exit": False if exit_immediately else UNSET,
             "output_path": output or UNSET,
+            "transcript_path": Path(tempfile.mkdtemp(prefix="mini-context-")) / "context.json" if editable_context is True else UNSET,
         },
         "model": {
             "model_class": model_class or UNSET,
             "model_name": model_name or UNSET,
-            "web_search": True if web_search else UNSET,
+            "web_search": True if web_search is True else UNSET,
         },
         "environment": {
             "environment_class": environment_class or UNSET,

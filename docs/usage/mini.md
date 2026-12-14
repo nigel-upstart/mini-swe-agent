@@ -23,6 +23,27 @@ Useful switches:
   It's enough to specify the name of the config file, e.g., `-c mini.yaml` (see [global configuration](../advanced/global_configuration.md) for how it is resolved).
 - `-m`/`--model`: Specify a model to use, else we will use the model `MSWEA_MODEL_NAME` environment variable (see [global configuration](../advanced/global_configuration.md))
 - `-y`/`--yolo`: Start in `yolo` mode (see below)
+- `--web-search`: Let tool-calling models search the web (see [models](../models/quickstart.md#web-search))
+- `--editable-context`: Let the model prune its own context (see below)
+
+## Editable context
+
+By default, every step's messages stay in the context until the run ends. With `--editable-context` (or
+`agent.transcript_path: <path>` in a config file), the agent writes what it will send next to a JSON file,
+`{"messages": [...]}`, after every step, and the [`mini.yaml`](https://github.com/swe-agent/mini-swe-agent/blob/main/src/minisweagent/config/mini.yaml)
+prompt tells the model where it is. The model can edit that file with its bash tool to remove, shorten, or
+summarize anything; the edited messages replace the context before the next call. Messages from the step in
+which it edited are kept after its version. After every step a `[context]` note reports the step, the last call's input
+tokens, the cost, and the elapsed time, so the model can decide when to prune.
+
+- If the API rejects an edited context (HTTP 400 or 422, for example a tool result without its tool call), the
+  agent restores the context from before the edit and tells the model why.
+- An edit that is not valid JSON in that shape is reported to the model and ignored.
+- The trajectory still saves every message under `messages`, plus the current context under `context`.
+- The file must be reachable from where commands run. That holds for the local environment; for container
+  environments, mount the file's directory and set `transcript_path` to a path both sides see.
+
+Nothing is pruned automatically: the model decides what stays.
 
 ## Modes of operation
 

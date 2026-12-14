@@ -59,3 +59,34 @@ def test_local_end_to_end(local_test_data):
     assert_observations_match(expected_observations, messages)
 
     assert agent.n_calls == len(model_responses), f"Expected {len(model_responses)} steps, got {agent.n_calls}"
+
+
+def test_local_editable_context_flag(local_test_data):
+    """--editable-context sets a transcript path the run writes; omitting it (or calling main() directly) does not."""
+    runs = {}
+    for flag in (True, False):
+        with (
+            patch("minisweagent.run.mini.configure_if_first_time"),
+            patch("minisweagent.models.litellm_model.LitellmModel") as mock_model_class,
+            patch("builtins.input", return_value=""),
+        ):
+            mock_model_class.return_value = _make_model_from_fixture(local_test_data["model_responses"])
+            options = {"editable_context": True} if flag else {}
+            runs[flag] = main(
+                model_name="tardis",
+                config_spec=[str(DEFAULT_CONFIG_FILE)],
+                yolo=True,
+                task="Blah blah blah",
+                output=None,
+                cost_limit=10,
+                model_class=None,
+                agent_class=None,
+                environment_class=None,
+                **options,
+            )  # type: ignore
+    path = runs[True].config.transcript_path
+    assert path.is_file()
+    assert str(path) in runs[True].history[1]["content"]
+    assert runs[True].history[-1]["extra"]["exit_status"] == "Submitted"
+    assert runs[False].config.transcript_path is None
+    assert "editable context" not in runs[False].history[1]["content"]

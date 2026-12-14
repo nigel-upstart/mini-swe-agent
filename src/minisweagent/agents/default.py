@@ -34,6 +34,8 @@ class AgentConfig(BaseModel):
     """Exit after this many format errors in a row (0 = no limit)."""
     output_path: Path | None = None
     """Save the trajectory to this path."""
+    transcript_path: Path | None = None
+    """Write the model's context here after every step; edits to the file replace the context sent next."""
 
 
 class DefaultAgent:
@@ -41,6 +43,12 @@ class DefaultAgent:
         """See the `AgentConfig` class for permitted keyword arguments."""
         self.config = config_class(**kwargs)
         self.messages: list[dict] = []
+        """The context sent to the model. With a transcript_path, the model can edit it."""
+        self.history: list[dict] = []
+        """Every message ever added, which is what the trajectory saves."""
+        self._context_text: str | None = None
+        self._saved_len = 0
+        self._unedited_messages: list[dict] | None = None
         self.model = model
         self.env = env
         self.extra_template_vars = {}
@@ -70,6 +78,7 @@ class DefaultAgent:
     def add_messages(self, *messages: dict) -> list[dict]:
         self.logger.debug(messages)  # set log level to debug to see
         self.messages.extend(messages)
+        self.history.extend(messages)
         return list(messages)
 
     def handle_uncaught_exception(self, e: Exception) -> list[dict]:
@@ -90,10 +99,14 @@ class DefaultAgent:
         """Run step() until agent is finished. Returns dictionary with exit_status, submission keys."""
         self.extra_template_vars |= {"task": task, **kwargs}
         self.messages = []
+        self.history = []
+        self._context_text = None
+        self._unedited_messages = None
         self.add_messages(
             self.model.format_message(role="system", content=self._render_template(self.config.system_template)),
             self.model.format_message(role="user", content=self._render_template(self.config.instance_template)),
         )
+        self.sync_context()
         while True:
             try:
                 self.step()
@@ -119,6 +132,7 @@ class DefaultAgent:
                 self.handle_uncaught_exception(e)
                 raise
             finally:
+                self.sync_context()
                 self.save(self.config.output_path)
             if self.messages[-1].get("role") == "exit":
                 break
@@ -147,10 +161,70 @@ class DefaultAgent:
                 }
             )
         self.n_calls += 1
-        message = self.model.query(self.messages)
+        try:
+            message = self.model.query(self.messages)
+        except Exception as e:
+            if self._unedited_messages is None or getattr(e, "status_code", None) not in (400, 422):
+                raise
+            self.messages, self._unedited_messages = self._unedited_messages, None
+            raise InterruptAgentFlow(
+                self._context_note(
+                    f"The API rejected your edited context, so the context before the edit was restored. Error: {str(e)[:1500]}"
+                )
+            ) from e
+        self._unedited_messages = None
         self.cost += message.get("extra", {}).get("cost", 0.0)
         self.add_messages(message)
         return message
+
+    def _context_note(self, text: str) -> dict:
+        return self.model.format_message(role="user", content=f"[context] {text}", extra={"context_note": True})
+
+    def _context_tokens(self) -> int | None:
+        """Input tokens of the last model call, whichever API format its usage is in."""
+        for message in reversed(self.history):
+            if message.get("role") == "assistant" or message.get("object") == "response":
+                usage = message.get("usage") or message.get("extra", {}).get("response", {}).get("usage") or {}
+                return usage.get("prompt_tokens") or usage.get("input_tokens")
+        return None
+
+    def _load_edited_context(self, raw: str) -> None:
+        self._context_text = raw  # report a broken edit once, not on every step
+        try:
+            edited = json.loads(raw)["messages"]
+            if not edited or not isinstance(edited, list) or not all(isinstance(m, dict) for m in edited):
+                raise ValueError('expected {"messages": [{...}, ...]} with at least one message')
+        except (ValueError, KeyError, TypeError) as e:
+            self.add_messages(self._context_note(f"Your edited context could not be loaded ({e}); it was not used."))
+            return
+        tail = self.messages[self._saved_len :]
+        self._unedited_messages = self.messages
+        self.messages = edited + tail
+        self.add_messages(
+            self._context_note(f"Loaded your edited context ({self._saved_len} -> {len(edited)} messages).")
+        )
+
+    def sync_context(self) -> None:
+        """Adopt edits the model made to its context file, then rewrite the file with what the next query sends.
+        Messages added since the file was last written (this step's) are kept after the edited ones."""
+        if not (path := self.config.transcript_path) or self.messages[-1].get("role") == "exit":
+            return
+        if self._context_text is not None and path.is_file() and (raw := path.read_text()) != self._context_text:
+            self._load_edited_context(raw)
+        if self.n_calls:
+            tokens = self._context_tokens()
+            self.add_messages(
+                self._context_note(
+                    f"step {self.n_calls} | context {f'{tokens:,}' if tokens else 'unknown'} tokens | "
+                    f"cost ${self.cost:.2f} | {(time.time() - self._start_time) / 60:.1f} min elapsed"
+                )
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._context_text = json.dumps(
+            {"messages": [{k: v for k, v in m.items() if k != "extra"} for m in self.messages]}, indent=2
+        )
+        path.write_text(self._context_text)
+        self._saved_len = len(self.messages)
 
     def execute_action(self, action: dict) -> dict:
         if action.get("tool") == "web_search":
@@ -180,7 +254,8 @@ class DefaultAgent:
                 "exit_status": last_extra.get("exit_status", ""),
                 "submission": last_extra.get("submission", ""),
             },
-            "messages": self.messages,
+            "messages": self.history,
+            **({"context": self.messages} if self.config.transcript_path else {}),
             "trajectory_format": "mini-swe-agent-1.1",
         }
         return recursive_merge(agent_data, self.model.serialize(), self.env.serialize(), *extra_dicts)
